@@ -1,34 +1,60 @@
-% Local extension of NiCad's TXL Java grammar (java.grm v5.0, April 2024)
-% for Java 14-21 syntax it does not parse.
+% java-modern.grm, version 2
+% Local extension of NiCad's TXL Java grammar (java.grm v5.0, April 2024, which
+% covers Java 8 plus parts of Java 14-15) to the syntax of Java 9 through 25.
 %
-% UNTESTED: written against Open-NiCad commit 7a90d11 but not run through txlc.
-% Test it with the file ModernJava.java before using it on real data.
+% UNTESTED: written against Open-NiCad commit 7a90d11 and the TXL 11.3 reference
+% manual, but not compiled here. Run run_parse_tests.sh before using it on data.
 %
-% Install:
-%   1. Copy this file to Open-NiCad/src/txl/
-%   2. Add this line at the very end of Open-NiCad/src/txl/java.grm:
-%          include "java-modern.grm"
-%   3. Rebuild the TXL programs. The Makefile's %.x rule depends only on the
-%      .txl file, not on java.grm, so a plain `make` will NOT pick up the change:
-%          cd Open-NiCad/src/txl && make clean && make
-%   4. Quick parse test (java.txl is the grammar's own test program):
-%          txl ModernJava.java java.txl
+% Installation:
+%   1. java.grm must end with the line:   include "java-modern.grm"
+%      Append it with a shell command, never with an editor: java.grm contains
+%      literal carriage-return bytes that editors silently rewrite.
+%   3. Rebuild everything: `make` at the repo root (it starts with `clean`),
+%      or `make clean && make` in src/txl.
 %
-% The new words (sealed, non-sealed, permits, yield, when) are contextual
-% keywords in Java, so they are deliberately NOT added to `keys`: code that
-% uses them as ordinary identifiers must keep parsing. The grammar already
-% handles 'record and 'enum the same way.
+% Design rules followed throughout:
+%   - Every change EXTENDS an existing nonterminal (redefine X ... | new, or
+%     new | ...). Nothing is overridden, so pre-Java-9 code parses exactly as
+%     before, and old code keeps the same pretty-printed and normalized form.
+%   - The new words (sealed, permits, yield, when, module, open, requires, ...)
+%     are contextual keywords in Java, so they are NOT added to `keys`. Code
+%     that uses them as ordinary identifiers keeps parsing; `record` and `enum`
+%     are already handled the same way by java.grm.
+%   - Matched as grammar literals, these words are not [id]s, so NiCad's blind
+%     and consistent renaming leave them alone, just like real keywords.
+%
+% Coverage by Java version (feature, JEP, where handled):
+%   9   module-info.java declarations (JEP 261) .............. section 7
+%   9   try-with-resources on an existing field (JEP 213) .... section 6
+%   10  var, 11 var in lambdas ............................... already parsed (var is an [id])
+%   14  yield in switch-expression blocks (JEP 361) .......... section 2
+%   16  records, instanceof type patterns .................... already in java.grm
+%   17  sealed / non-sealed / permits (JEP 409) .............. section 1
+%   21  patterns in switch, guards, case null (JEP 441) ...... section 3
+%   21  record patterns, also in instanceof (JEP 440) ........ sections 3 and 4
+%   22  unnamed variables and patterns _ (JEP 456) ........... section 3 (and _ is an [id])
+%   22+ statements before super(...) (JEP 447 .. 513) ........ already parsed (body is a plain block)
+%   23  Markdown doc comments /// (JEP 467) .................. already parsed (// comment)
+%   23+ primitive types in patterns (JEP 455 .. 507, preview)  sections 3 and 4
+%   25  module import declarations (JEP 511) ................. section 5
+%   25  compact source files, instance main (JEP 512) ........ section 8
+%
+% Not covered:
+%   - String templates (JEP 430/459): preview in 21-22, withdrawn in 23.
+%   - Valhalla value classes and other features of releases after 25.
+%   - An escaped \""" inside a text block (token-level limitation of java.grm).
+
 
 % ---------------------------------------------------------------------------
-% Java 17 (JEP 409): sealed classes and interfaces
-%   public sealed interface Shape permits Circle, Square {}
-%   public non-sealed class Square implements Shape {}
+% 1. Java 17 (JEP 409): sealed classes and interfaces
+%      public sealed interface Shape permits Circle, Square {}
+%      public non-sealed class Square implements Shape {}
 % ---------------------------------------------------------------------------
 
 redefine modifier
         ...
     |   'sealed
-    |   [SPOFF] 'non '- 'sealed [SPON]      % keep "non-sealed" as one word in output
+    |   [SPOFF] 'non '- 'sealed [SPON]      % keep non-sealed as one word in output
 end redefine
 
 define permits_clause
@@ -43,9 +69,14 @@ redefine interface_header
     [opt '@] 'interface [interface_name] [opt extends_clause] [opt implements_clause] [opt permits_clause]
 end redefine
 
+
 % ---------------------------------------------------------------------------
-% Java 14 (JEP 361): yield inside switch-expression blocks
-%   case 1 -> { log(); yield "one"; }
+% 2. Java 14 (JEP 361): yield in switch-expression blocks
+%      case 2 -> { log(); yield "two"; }
+% Tried before the other statements, so `yield -1;` is a yield statement and
+% not the subtraction `yield - 1`. Java forbids unqualified calls to a method
+% named yield, so `yield (x);` is also correctly a yield statement. An
+% assignment such as `yield = 5;` fails here and still parses as before.
 % ---------------------------------------------------------------------------
 
 define yield_statement
@@ -53,21 +84,31 @@ define yield_statement
 end define
 
 redefine statement
-        ...
-    |   [yield_statement]
+        [yield_statement]
+    |   ...
 end redefine
 
+
 % ---------------------------------------------------------------------------
-% Java 21 (JEP 440/441): patterns in switch labels, with optional guards
-%   case Circle c -> ...
-%   case Point(int x, var y) when x > 0 -> ...
-% The original 'case [list constant_expression+] alternative is tried first,
-% so ordinary case labels parse exactly as before.
+% 3. Java 21-23: patterns in switch labels
+%      case Circle c ->                         type pattern     (JEP 441)
+%      case Point(int x, var y) when x > 0 ->   record pattern + guard (JEP 440/441)
+%      case Box(Ball _), Bag(Ball _) ->         several patterns, unnamed _ (JEP 456)
+%      case int i ->                            primitive pattern (JEP 455, preview)
+%      case null, default ->                    (JEP 441)
+% The original 'case [list constant_expression+] alternative is still tried
+% first, so constant labels (including qualified enum constants and a plain
+% `case null`) parse exactly as before.
 % ---------------------------------------------------------------------------
 
 define case_pattern
-        [type_specifier] '( [list case_pattern] ')      % record pattern
-    |   [repeat modifier] [type_specifier] [id]          % type pattern
+        [record_pattern]
+    |   [repeat modifier] [type_specifier] [id]     % type pattern; [id] may be _
+    |   [id]                                        % unnamed pattern _ (record components)
+end define
+
+define record_pattern
+    [type_specifier] '( [list case_pattern] ')
 end define
 
 define case_guard
@@ -76,5 +117,103 @@ end define
 
 redefine switch_label
         ...
-    |   'case [case_pattern] [opt case_guard] [colon_or_arrow]
+    |   'case [list case_pattern+] [opt case_guard] [colon_or_arrow]
+    |   'case 'null ', 'default [colon_or_arrow]
+end redefine
+
+
+% ---------------------------------------------------------------------------
+% 4. Java 21 (JEP 440): record patterns in instanceof
+%      if (o instanceof Point(int x, int y)) ...
+% Tried before the original instanceof form, which would otherwise accept
+% `Point` alone and then fail on the parenthesis. Type patterns
+% (o instanceof String s) still use the original form, as do primitive type
+% patterns (x instanceof int i), since its [type_specifier] includes primitives.
+% ---------------------------------------------------------------------------
+
+redefine relational_op_shift_expression
+        'instanceof [repeat modifier] [record_pattern]
+    |   ...
+end redefine
+
+
+% ---------------------------------------------------------------------------
+% 5. Java 25 (JEP 511): module import declarations
+%      import module java.base;
+% A package that is itself named `module` (import module.foo.Bar;) still
+% matches the original form first.
+% ---------------------------------------------------------------------------
+
+redefine import_declaration
+        ...
+    |   'import 'module [qualified_name] ';     [NL][NL]
+end redefine
+
+
+% ---------------------------------------------------------------------------
+% 6. Java 9 (JEP 213): try-with-resources on an existing variable or field
+%      try (this.lock) { ... }
+% java.grm already accepts a plain name, as in try (r); this adds field access.
+% ---------------------------------------------------------------------------
+
+redefine resource
+        ...
+    |   [expression]
+end redefine
+
+
+% ---------------------------------------------------------------------------
+% 7. Java 9 (JEP 261): module declarations (module-info.java)
+%      open module com.example.app {
+%          requires transitive java.sql;
+%          exports com.example.api to com.example.client;
+%          provides com.example.Spi with com.example.Impl;
+%      }
+% These files contain no methods, so NiCad extracts nothing from them; this
+% only stops them from being counted as parse failures.
+% ---------------------------------------------------------------------------
+
+define module_declaration
+    [repeat annotation] [opt 'open] 'module [qualified_name] '{     [NL][IN]
+        [repeat module_directive]                                  [EX]
+    '}                                                             [NL]
+end define
+
+define module_directive
+        'requires [repeat requires_modifier] [qualified_name] ';    [NL]
+    |   'exports [qualified_name] [opt module_targets] ';           [NL]
+    |   'opens [qualified_name] [opt module_targets] ';             [NL]
+    |   'uses [qualified_name] ';                                   [NL]
+    |   'provides [qualified_name] 'with [list qualified_name+] ';  [NL]
+end define
+
+define requires_modifier
+        'transitive
+    |   'static
+end define
+
+define module_targets
+    'to [list qualified_name+]
+end define
+
+
+% ---------------------------------------------------------------------------
+% 8. Java 25 (JEP 512; previews since 21): compact source files
+%      void main() { IO.println("Hello"); }
+% Top-level fields and methods, optionally mixed with ordinary type
+% declarations. Added at file level only (not to type_declaration), so the
+% parse of class bodies is unchanged. NiCad's extractors collect every method
+% in the parse tree, so top-level methods are extracted like any other.
+% ---------------------------------------------------------------------------
+
+define top_level_declaration
+        [type_declaration]
+    |   [method_declaration]
+    |   [field_declaration]
+end define
+
+redefine package_declaration
+        ...
+    |   [repeat import_declaration] [repeat top_level_declaration]  % section 8
+    |   [repeat import_declaration] [module_declaration]            % section 7
 end redefine
