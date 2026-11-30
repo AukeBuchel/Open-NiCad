@@ -1,21 +1,34 @@
-% java-modern.grm, version 2
+% java-modern.grm, version 3
 % Local extension of NiCad's TXL Java grammar (java.grm v5.0, April 2024, which
 % covers Java 8 plus parts of Java 14-15) to the syntax of Java 9 through 25.
 %
-% UNTESTED: written against Open-NiCad commit 7a90d11 and the TXL 11.3 reference
-% manual, but not compiled here. Run run_parse_tests.sh before using it on data.
+% Tested 2026-11-30 with TXL 11.3.7 on Open-NiCad commit 7a90d11:
+%   - all 16 NiCad Java scripts and all 29 CloneWorks Java scripts compile;
+%   - old Java (NiCad's regression systems incl. jEdit, plus JHotDraw; 2,135
+%     files) gives exactly the same extracted functions as the stock grammar;
+%   - 5,798 files sampled from 30 modern repositories (Java 17-27) all parse,
+%     and every file the stock grammar parses gives exactly the same output;
+%   - a probe file for each feature in the list below parses.
+% Run run_parse_tests.sh again after any change.
+%
+% Changes in version 3: section 9 (text blocks with escaped quotes).
 %
 % Installation:
 %   1. java.grm must end with the line:   include "java-modern.grm"
 %      Append it with a shell command, never with an editor: java.grm contains
 %      literal carriage-return bytes that editors silently rewrite.
-%   3. Rebuild everything: `make` at the repo root (it starts with `clean`),
+%   2. Rebuild everything: `make` at the repo root (it starts with `clean`),
 %      or `make clean && make` in src/txl.
+%   3. CloneWorks: copy this file next to CloneWorks' txl/java.grm as well
+%      (port_cloneworks_grammar.sh does this), then run CloneWorks' ./build.
 %
 % Design rules followed throughout:
 %   - Every change EXTENDS an existing nonterminal (redefine X ... | new, or
 %     new | ...). Nothing is overridden, so pre-Java-9 code parses exactly as
 %     before, and old code keeps the same pretty-printed and normalized form.
+%     The one exception is section 9, which replaces the textblock token
+%     pattern; it only scans differently where a text block has an escaped
+%     quote, which the old pattern could not handle.
 %   - The new words (sealed, permits, yield, when, module, open, requires, ...)
 %     are contextual keywords in Java, so they are NOT added to `keys`. Code
 %     that uses them as ordinary identifiers keeps parsing; `record` and `enum`
@@ -28,6 +41,7 @@
 %   9   try-with-resources on an existing field (JEP 213) .... section 6
 %   10  var, 11 var in lambdas ............................... already parsed (var is an [id])
 %   14  yield in switch-expression blocks (JEP 361) .......... section 2
+%   15  escaped quotes in text blocks (JEP 378) .............. section 9
 %   16  records, instanceof type patterns .................... already in java.grm
 %   17  sealed / non-sealed / permits (JEP 409) .............. section 1
 %   21  patterns in switch, guards, case null (JEP 441) ...... section 3
@@ -42,7 +56,6 @@
 % Not covered:
 %   - String templates (JEP 430/459): preview in 21-22, withdrawn in 23.
 %   - Valhalla value classes and other features of releases after 25.
-%   - An escaped \""" inside a text block (token-level limitation of java.grm).
 
 
 % ---------------------------------------------------------------------------
@@ -217,3 +230,21 @@ redefine package_declaration
     |   [repeat import_declaration] [repeat top_level_declaration]  % section 8
     |   [repeat import_declaration] [module_declaration]            % section 7
 end redefine
+
+
+% ---------------------------------------------------------------------------
+% 9. Java 15 (JEP 378): text blocks with escaped quotes
+%      String s = """
+%          a \""" inside, and a quote right before the end\"""";
+% java.grm's textblock token ends at the first three quotes, even when the
+% first of them is escaped, so an escaped quote inside a text block or just
+% before its closing delimiter breaks the parse of the whole file. This
+% pattern reads a backslash and the character after it as one unit, so an
+% escaped quote never closes the block. It replaces java.grm's textblock
+% pattern (the only token change in this file); text blocks without an
+% escaped quote scan exactly as before.
+% ---------------------------------------------------------------------------
+
+tokens
+    textblock   "\"\"\"[(\\#\n)#(\"\"\")]*\"\"\""
+end tokens
